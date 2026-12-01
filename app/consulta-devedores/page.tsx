@@ -6,61 +6,96 @@ import { AppLayout } from '@/components/AppLayout';
 import { 
   Users, 
   Calendar as CalendarIcon,
-  MessageCircle
+  MessageCircle,
+  Copy,
+  Check
 } from 'lucide-react';
 import { format, parseISO, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { toast } from 'sonner';
 
 export default function ConsultaDevedoresPage() {
   const { allLancamentosCompletos, devedores, loading } = useFinance();
   const [selectedVencimento, setSelectedVencimento] = useState<string>(format(new Date(), 'yyyy-MM'));
   const [selectedDevedor, setSelectedDevedor] = useState<string>('todos');
   const [selectedVctoDia, setSelectedVctoDia] = useState<string>('todos');
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setSelectedVctoDia('todos');
   }, [selectedVencimento, selectedDevedor]);
 
-  const handleWhatsAppShare = () => {
-    if (selectedDevedor === 'todos' || finalFilteredData.length === 0) return;
+  const buildWhatsAppMessage = () => {
+    if (selectedDevedor === 'todos' || finalFilteredData.length === 0) return '';
 
     const devedor = devedores.find(d => d.id === selectedDevedor);
-    if (!devedor || !devedor.telefone) {
-      alert('Este devedor não possui telefone cadastrado.');
-      return;
-    }
+    if (!devedor) return '';
 
     const currencyFormatter = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+    const formatBRL = (value: number) => currencyFormatter.format(value).replace(/\u00a0/g, ' ');
     const total = finalFilteredData.reduce((acc, curr) => acc + curr.valorDevedor, 0);
-    
+
     const [year, month] = (selectedVencimento || '').split('-').map(Number);
     const dateRef = !isNaN(year) && !isNaN(month) ? new Date(year, month - 1) : new Date();
-    
+
     let message = `*EXTRATO DE VALORES A PAGAR*\n`;
     message += `*Devedor:* ${devedor.nome.toUpperCase()}\n`;
     message += `*Vencimento:* ${format(dateRef, 'MMMM yyyy', { locale: ptBR }).toUpperCase()}\n`;
     if (selectedVctoDia !== 'todos') {
       message += `*Data Específica:* ${format(parseISO(selectedVctoDia), 'dd/MM/yyyy')}\n`;
     }
-    message += `\n`;
-    
-    // Header for the table - using a more compact format for mobile
-    message += `\`Valor    | Parc. | Ref.\`\n`;
-    message += `\`---------|-------|------\`\n`;
-    
-    finalFilteredData.forEach(item => {
-      // Remove R$ and use a more compact numeric representation
-      const valorStr = currencyFormatter.format(item.valorDevedor).replace('R$', '').trim();
-      const parc = `${item.numeroParcela}/${item.totalParcelas}`;
-      const ref = item.referente.substring(0, 12);
-      message += `\`${valorStr.padEnd(8)} | ${parc.padEnd(5)} | ${ref}\`\n`;
-    });
-    
-    message += `\n*TOTAL: ${currencyFormatter.format(total)}*`;
+    message += `━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-    const phone = devedor.telefone.replace(/\D/g, '');
+    finalFilteredData.forEach((item, index) => {
+      const refLimpa = (item.referente || 'Sem descrição')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[*`~_]/g, '')
+        .trim();
+      const valorStr = formatBRL(item.valorDevedor);
+      const parc = `${item.numeroParcela}/${item.totalParcelas}`;
+      const isCredito = item.valorDevedor < 0;
+      const vctoSuffix = (selectedVctoDia === 'todos' && hasMultipleDueDates && item.dataVencimento)
+        ? `  •  Vcto: ${format(parseISO(item.dataVencimento), 'dd/MM')}`
+        : '';
+
+      message += `*${index + 1}. ${refLimpa}*\n`;
+      message += `${isCredito ? 'Crédito' : 'Valor'}: ${valorStr}  •  Parc. ${parc}${vctoSuffix}\n\n`;
+    });
+
+    message += `━━━━━━━━━━━━━━━━━━━━\n`;
+    message += `*TOTAL: ${formatBRL(total)}*`;
+
+    return message;
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const message = buildWhatsAppMessage();
+    if (!message) return;
+
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+      toast.success('Extrato copiado para a área de transferência!');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Não foi possível copiar o texto.');
+    }
+  };
+
+  const handleWhatsAppShare = () => {
+    if (selectedDevedor === 'todos' || finalFilteredData.length === 0) return;
+
+    const devedor = devedores.find(d => d.id === selectedDevedor);
+    if (!devedor || !devedor.telefone) {
+      toast.error('Este devedor não possui telefone cadastrado.');
+      return;
+    }
+
+    const message = buildWhatsAppMessage();
+    const rawPhone = devedor.telefone.replace(/\D/g, '');
+    const phone = rawPhone.startsWith('55') && rawPhone.length >= 12 ? rawPhone : `55${rawPhone}`;
     const encodedMessage = encodeURIComponent(message);
-    window.open(`https://wa.me/55${phone}?text=${encodedMessage}`, '_blank');
+    window.open(`https://wa.me/${phone}?text=${encodedMessage}`, '_blank');
   };
 
   // Extract all unique months from parcelas that have debtor values
@@ -94,7 +129,11 @@ export default function ConsultaDevedoresPage() {
       const matchesVencimento = p.valorDevedor !== 0 && isWithinInterval(date, { start, end });
       const matchesDevedor = selectedDevedor === 'todos' || p.devedorId === selectedDevedor;
       return matchesVencimento && matchesDevedor;
-    }).sort((a, b) => (a.dataVencimento || '').localeCompare(b.dataVencimento || ''));
+    }).sort((a, b) => {
+      const diff = (b.valorDevedor || 0) - (a.valorDevedor || 0);
+      if (diff !== 0) return diff;
+      return (a.dataVencimento || '').localeCompare(b.dataVencimento || '');
+    });
   }, [allLancamentosCompletos, selectedVencimento, selectedDevedor]);
 
   const uniqueDueDates = useMemo(() => {
@@ -190,13 +229,23 @@ export default function ConsultaDevedoresPage() {
             )}
 
             {selectedDevedor !== 'todos' && finalFilteredData.length > 0 && (
-              <button
-                onClick={handleWhatsAppShare}
-                className="flex items-center gap-2 px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-lg shadow-emerald-200 active:scale-95"
-              >
-                <MessageCircle size={16} />
-                Enviar WhatsApp
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleCopyWhatsApp}
+                  className="flex items-center gap-2 px-4 py-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-2xl text-xs font-black uppercase tracking-widest transition-all active:scale-95"
+                  title="Copiar texto do extrato"
+                >
+                  {copied ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
+                  {copied ? 'Copiado' : 'Copiar'}
+                </button>
+                <button
+                  onClick={handleWhatsAppShare}
+                  className="flex items-center gap-2 px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-lg shadow-emerald-200 active:scale-95"
+                >
+                  <MessageCircle size={16} />
+                  Enviar WhatsApp
+                </button>
+              </div>
             )}
           </div>
         </div>
