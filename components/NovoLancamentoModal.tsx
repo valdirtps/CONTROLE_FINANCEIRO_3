@@ -124,14 +124,23 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
   const dividirConta = watch('dividirConta');
   const valorDebitoDevedorInput = watch('valorDebitoDevedor') || 0;
 
+  const [dividirValor, setDividirValor] = React.useState(false);
+  const [hasCustomValorDev, setHasCustomValorDev] = React.useState(false);
+
   React.useEffect(() => {
-    if (devedorId && devedorId !== 'none' && valorTotal > 0) {
-      const currentVal = watch('valorDebitoDevedor');
-      if (!currentVal || currentVal === 0) {
-        setValue('valorDebitoDevedor', valorTotal);
-      }
+    if (!dividirConta) {
+      setDividirValor(false);
+      setHasCustomValorDev(false);
+      return;
     }
-  }, [devedorId, valorTotal, setValue, watch]);
+    if (isDV || hasCustomValorDev) return;
+    if (devedorId && devedorId !== 'none') {
+      const targetVal = valorTotal > 0
+        ? (dividirValor ? Number((valorTotal / 2).toFixed(2)) : valorTotal)
+        : 0;
+      setValue('valorDebitoDevedor', targetVal);
+    }
+  }, [devedorId, valorTotal, dividirConta, isDV, dividirValor, hasCustomValorDev, setValue]);
 
   React.useEffect(() => {
     if (editingId && isOpen) {
@@ -146,6 +155,19 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
             })[0]?.dataVencimento || lancamento.dataCompra || new Date().toISOString().split('T')[0])
           : (lancamento.dataCompra || new Date().toISOString().split('T')[0]);
 
+        const savedValorDev = lancamento.valorDebitoDevedor || 0;
+        const isHalfSplit = Boolean(
+          lancamento.dividirConta &&
+          lancamento.valorTotal > 0 &&
+          (savedValorDev === 0 || Math.abs(savedValorDev - lancamento.valorTotal / 2) < 0.02)
+        );
+        const isFullDebtor = Boolean(
+          lancamento.dividirConta &&
+          Math.abs(savedValorDev - lancamento.valorTotal) < 0.02
+        );
+        setDividirValor(isHalfSplit);
+        setHasCustomValorDev(Boolean(lancamento.dividirConta && !isHalfSplit && !isFullDebtor && savedValorDev > 0));
+
         reset({
           referente: lancamento.referente,
           valorTotal: lancamento.valorTotal,
@@ -156,10 +178,12 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
           vencimentoInicial: firstVencimento,
           dividirConta: lancamento.dividirConta,
           devedorId: lancamento.devedorId || '',
-          valorDebitoDevedor: lancamento.valorDebitoDevedor || 0
+          valorDebitoDevedor: isHalfSplit ? Number((lancamento.valorTotal / 2).toFixed(2)) : savedValorDev
         });
       }
     } else if (isOpen) {
+      setDividirValor(false);
+      setHasCustomValorDev(false);
       const defaultVenc = getDefaultVencimento(configuredDueDays);
       reset({
         referente: '',
@@ -214,7 +238,13 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
   if (isDV) {
     valorDevedor = selectedTipo?.flagMatematica === '+' ? -valorParcela : valorParcela;
   } else if (dividirConta) {
-    valorDevedor = valorDebitoDevedorInput > 0 ? (valorDebitoDevedorInput / numParcelas) : (valorParcela / 2);
+    if (valorDebitoDevedorInput > 0) {
+      valorDevedor = valorDebitoDevedorInput / numParcelas;
+    } else if (dividirValor) {
+      valorDevedor = valorParcela / 2;
+    } else {
+      valorDevedor = devedorId ? valorParcela : 0;
+    }
   }
   const valorAdmin = isDV ? 0 : valorParcela - valorDevedor;
 
@@ -223,7 +253,19 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
       toast.error(`Para a categoria ${selectedTipo?.nome || 'DV'}, é obrigatório selecionar um devedor.`);
       return;
     }
+    if (data.dividirConta && !data.devedorId) {
+      toast.error('Selecione o devedor ou desmarque a opção de vincular devedor.');
+      return;
+    }
     try {
+      const resolvedValorDebitoDevedor = isDV
+        ? data.valorTotal
+        : data.dividirConta
+          ? (data.valorDebitoDevedor && data.valorDebitoDevedor > 0
+              ? data.valorDebitoDevedor
+              : (dividirValor ? Number((data.valorTotal / 2).toFixed(2)) : data.valorTotal))
+          : 0;
+
       const lancamentoData = {
         referente: data.referente,
         valorTotal: data.valorTotal,
@@ -232,8 +274,8 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
         tipoLancamentoId: data.tipoLancamentoId,
         dataCompra: data.dataCompra || data.vencimentoInicial,
         dividirConta: data.dividirConta,
-        devedorId: data.devedorId,
-        valorDebitoDevedor: isDV ? data.valorTotal : data.valorDebitoDevedor
+        devedorId: data.dividirConta ? data.devedorId : '',
+        valorDebitoDevedor: resolvedValorDebitoDevedor
       };
 
       if (editingId) {
@@ -455,54 +497,82 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
                         className="w-3 h-3 rounded border-2 border-slate-200 text-emerald-500 focus:ring-emerald-500 transition-all cursor-pointer disabled:opacity-50"
                       />
                       <span className="text-[8px] font-black text-slate-500 uppercase tracking-wider group-hover:text-emerald-500 transition-colors">
-                        Dividir conta com devedor? {isDV && `(Obrigatório para ${selectedTipo?.nome || 'DV'})`}
+                        Vincular / Dividir conta com devedor? {isDV && `(Obrigatório para ${selectedTipo?.nome || 'DV'})`}
                       </span>
                     </label>
                   </div>
 
                   {dividirConta && (
-                    <div className="grid grid-cols-2 gap-2 animate-in fade-in slide-in-from-top-1 duration-150">
-                      <div>
-                        <label className="block text-[8px] font-black text-slate-400 mb-0.5 flex items-center gap-1 uppercase tracking-wider">
-                          <Users size={10} />
-                          Devedor
-                        </label>
-                        <select
-                          {...register('devedorId')}
-                          className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-2.5 py-1 transition-all outline-none font-bold text-xs appearance-none shadow-sm"
-                        >
-                          <option value="">Selecione...</option>
-                          {devedores.map(d => <option key={d.id} value={d.id}>{d.nome}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[8px] font-black text-slate-400 mb-0.5 flex items-center gap-1 uppercase tracking-wider">
-                          <Wallet size={10} />
-                          Valor Dev.
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400">R$</span>
-                          <Controller
-                            name="valorDebitoDevedor"
-                            control={control}
-                            render={({ field }) => (
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2 }).format(field.value || 0)}
-                                onChange={(e) => {
-                                  const value = e.target.value.replace(/\D/g, '');
-                                  const newValue = value ? parseInt(value, 10) / 100 : 0;
-                                  field.onChange(newValue);
-                                }}
-                                disabled={isDV}
-                                placeholder={isDV ? "Automático" : "0,00"}
-                                className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl pl-7 pr-2.5 py-1 transition-all outline-none font-bold text-xs shadow-sm disabled:opacity-50"
-                              />
-                            )}
-                          />
+                    <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[8px] font-black text-slate-400 mb-0.5 flex items-center gap-1 uppercase tracking-wider">
+                            <Users size={10} />
+                            Devedor
+                          </label>
+                          <select
+                            {...register('devedorId')}
+                            className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-2.5 py-1 transition-all outline-none font-bold text-xs appearance-none shadow-sm"
+                          >
+                            <option value="">Selecione...</option>
+                            {devedores.map(d => <option key={d.id} value={d.id}>{d.nome}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[8px] font-black text-slate-400 mb-0.5 flex items-center gap-1 uppercase tracking-wider">
+                            <Wallet size={10} />
+                            Valor Dev.
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-slate-400">R$</span>
+                            <Controller
+                              name="valorDebitoDevedor"
+                              control={control}
+                              render={({ field }) => (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2 }).format(field.value || 0)}
+                                  onChange={(e) => {
+                                    const value = e.target.value.replace(/\D/g, '');
+                                    const newValue = value ? parseInt(value, 10) / 100 : 0;
+                                    setHasCustomValorDev(true);
+                                    setDividirValor(false);
+                                    field.onChange(newValue);
+                                  }}
+                                  disabled={isDV}
+                                  placeholder={isDV ? "Automático" : "0,00"}
+                                  className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl pl-7 pr-2.5 py-1 transition-all outline-none font-bold text-xs shadow-sm disabled:opacity-50"
+                                />
+                              )}
+                            />
+                          </div>
                         </div>
                       </div>
+
+                      {!isDV && (
+                        <label className="flex items-center gap-2 cursor-pointer group bg-white px-3 py-1.5 rounded-xl border border-slate-200/80 shadow-sm">
+                          <input
+                            type="checkbox"
+                            checked={dividirValor}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setHasCustomValorDev(false);
+                              setDividirValor(checked);
+                              if (valorTotal > 0) {
+                                setValue('valorDebitoDevedor', checked ? Number((valorTotal / 2).toFixed(2)) : valorTotal);
+                              }
+                            }}
+                            className="w-3.5 h-3.5 rounded border-2 border-slate-300 text-emerald-500 focus:ring-emerald-500 transition-all cursor-pointer"
+                          />
+                          <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider group-hover:text-emerald-600 transition-colors">
+                            Dividir
+                          </span>
+                          <span className="ml-auto text-[9px] font-bold text-slate-400">
+                            {dividirValor ? 'Divide 50% / 50%' : 'Valor total para o devedor'}
+                          </span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
