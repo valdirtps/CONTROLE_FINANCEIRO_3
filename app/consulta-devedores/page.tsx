@@ -115,6 +115,43 @@ export default function ConsultaDevedoresPage() {
   }, [allLancamentosCompletos]);
 
 
+  const availableDevedores = useMemo(() => {
+    if (!selectedVencimento || !selectedVencimento.includes('-')) return [];
+
+    const [year, month] = selectedVencimento.split('-').map(Number);
+    if (isNaN(year) || isNaN(month)) return [];
+    const start = startOfMonth(new Date(year, month - 1));
+    const end = endOfMonth(new Date(year, month - 1));
+
+    const devedorIdsComDebito = new Set<string>();
+    (allLancamentosCompletos || []).forEach(p => {
+      if (!p || !p.dataVencimento || !p.devedorId) return;
+      if (p.valorDevedor === 0) return;
+      const date = parseISO(p.dataVencimento);
+      if (isWithinInterval(date, { start, end })) {
+        devedorIdsComDebito.add(p.devedorId);
+      }
+    });
+
+    return (devedores || [])
+      .filter(d => devedorIdsComDebito.has(d.id))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [allLancamentosCompletos, devedores, selectedVencimento]);
+
+  const availableDevedorIdsKey = useMemo(
+    () => availableDevedores.map(d => d.id).join(','),
+    [availableDevedores]
+  );
+
+  useEffect(() => {
+    if (!loading && selectedDevedor !== 'todos') {
+      const ids = availableDevedorIdsKey ? availableDevedorIdsKey.split(',') : [];
+      if (!ids.includes(selectedDevedor)) {
+        setSelectedDevedor('todos');
+      }
+    }
+  }, [loading, selectedDevedor, availableDevedorIdsKey]);
+
   const filteredData = useMemo(() => {
     if (!selectedVencimento || !selectedVencimento.includes('-')) return [];
     
@@ -202,7 +239,7 @@ export default function ConsultaDevedoresPage() {
                 className="pl-10 pr-10 py-3 bg-white border border-slate-200 rounded-2xl text-xs font-bold uppercase tracking-widest outline-none appearance-none cursor-pointer focus:ring-2 focus:ring-emerald-500/20"
               >
                 <option value="todos">TODOS OS DEVEDORES</option>
-                {devedores.map(d => (
+                {availableDevedores.map(d => (
                   <option key={d.id} value={d.id}>
                     {d.nome.toUpperCase()}
                   </option>
