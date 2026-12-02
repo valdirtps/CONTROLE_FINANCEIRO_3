@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useFinance } from '@/context/FinanceContext';
+import { format } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
+import { toast } from 'sonner';
 
 const lancamentoSchema = z.object({
   referente: z.string().min(3, 'Referente deve ter pelo menos 3 caracteres'),
@@ -43,11 +46,48 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
     contas, 
     tipos, 
     devedores, 
+    admin,
     addLancamento,
     updateLancamento,
     lancamentos,
     parcelas
   } = useFinance();
+
+  const configuredDueDays = React.useMemo(() => {
+    const raw = admin?.diasVencimento || [];
+    return Array.from(new Set(raw.filter(d => Number.isInteger(d) && d >= 1 && d <= 31))).sort((a, b) => a - b);
+  }, [admin?.diasVencimento]);
+
+  const configuredDueDaysKey = configuredDueDays.join(',');
+
+  const buildDateStr = React.useCallback((yearMonth: string, day: number) => {
+    const [y, m] = yearMonth.split('-').map(Number);
+    if (isNaN(y) || isNaN(m)) return new Date().toISOString().split('T')[0];
+    const maxDay = new Date(y, m, 0).getDate();
+    const clampedDay = Math.min(Math.max(day, 1), maxDay);
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+  }, []);
+
+  const getDefaultVencimento = React.useCallback((days: number[]) => {
+    const now = new Date();
+    if (days.length === 0) {
+      return now.toISOString().split('T')[0];
+    }
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const todayDay = now.getDate();
+    const maxDayCurrent = new Date(year, month + 1, 0).getDate();
+
+    const nextInMonth = days.find(d => Math.min(d, maxDayCurrent) >= todayDay);
+    if (nextInMonth !== undefined) {
+      const ym = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}`;
+      return buildDateStr(ym, nextInMonth);
+    }
+
+    const nextMonthDate = new Date(year, month + 1, 1);
+    const nextYM = `${String(nextMonthDate.getFullYear()).padStart(4, '0')}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+    return buildDateStr(nextYM, days[0]);
+  }, [buildDateStr]);
 
   const {
     register,
@@ -120,6 +160,7 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
         });
       }
     } else if (isOpen) {
+      const defaultVenc = getDefaultVencimento(configuredDueDays);
       reset({
         referente: '',
         valorTotal: 0,
@@ -127,13 +168,46 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
         contaId: '',
         tipoLancamentoId: '',
         dataCompra: new Date().toISOString().split('T')[0],
-        vencimentoInicial: new Date().toISOString().split('T')[0],
+        vencimentoInicial: defaultVenc,
         dividirConta: false,
         devedorId: '',
         valorDebitoDevedor: 0
       });
     }
-  }, [editingId, isOpen, reset, lancamentos, parcelas]);
+  }, [editingId, isOpen, reset, lancamentos, parcelas, configuredDueDaysKey, getDefaultVencimento, configuredDueDays]);
+
+  const currentVencimento = watch('vencimentoInicial') || getDefaultVencimento(configuredDueDays);
+  const selectedYearMonth = /^\d{4}-\d{2}/.test(currentVencimento)
+    ? currentVencimento.slice(0, 7)
+    : format(new Date(), 'yyyy-MM');
+  const parsedDay = parseInt(currentVencimento.slice(8, 10), 10);
+  const selectedDay = !isNaN(parsedDay) ? parsedDay : (configuredDueDays[0] || new Date().getDate());
+
+  const monthOptions = React.useMemo(() => {
+    const opts: { value: string; label: string }[] = [];
+    const base = new Date();
+    base.setDate(1);
+    for (let offset = -12; offset <= 24; offset++) {
+      const d = new Date(base.getFullYear(), base.getMonth() + offset, 1);
+      const val = format(d, 'yyyy-MM');
+      const label = format(d, 'MMM/yyyy', { locale: ptBR }).toUpperCase();
+      opts.push({ value: val, label });
+    }
+    if (selectedYearMonth && /^\d{4}-\d{2}$/.test(selectedYearMonth) && !opts.some(o => o.value === selectedYearMonth)) {
+      const [y, m] = selectedYearMonth.split('-').map(Number);
+      const d = new Date(y, m - 1, 1);
+      opts.push({ value: selectedYearMonth, label: format(d, 'MMM/yyyy', { locale: ptBR }).toUpperCase() });
+      opts.sort((a, b) => a.value.localeCompare(b.value));
+    }
+    return opts;
+  }, [selectedYearMonth]);
+
+  const dayOptions = React.useMemo(() => {
+    if (editingId && selectedDay && !configuredDueDays.includes(selectedDay)) {
+      return [...configuredDueDays, selectedDay].sort((a, b) => a - b);
+    }
+    return configuredDueDays;
+  }, [configuredDueDays, editingId, selectedDay]);
 
   const valorParcela = valorTotal / numParcelas;
   let valorDevedor = 0;
@@ -146,7 +220,7 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
 
   const onSubmit = async (data: LancamentoFormValues) => {
     if (isDV && !data.devedorId) {
-      alert(`Para a categoria ${selectedTipo?.nome || 'DV'}, é obrigatório selecionar um devedor.`);
+      toast.error(`Para a categoria ${selectedTipo?.nome || 'DV'}, é obrigatório selecionar um devedor.`);
       return;
     }
     try {
@@ -314,11 +388,47 @@ export function NovoLancamentoModal({ isOpen, onClose, editingId }: NovoLancamen
                         <Calendar size={10} />
                         Venc. Inicial
                       </label>
-                      <input
-                        {...register('vencimentoInicial')}
-                        type="date"
-                        className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-2.5 py-1 transition-all outline-none font-bold text-xs shadow-sm"
-                      />
+                      {configuredDueDays.length > 0 ? (
+                        <div className="flex gap-1">
+                          <select
+                            value={dayOptions.includes(selectedDay) ? selectedDay : (configuredDueDays[0] || '')}
+                            onChange={(e) => {
+                              const newDay = Number(e.target.value);
+                              setValue('vencimentoInicial', buildDateStr(selectedYearMonth, newDay), { shouldValidate: true });
+                            }}
+                            aria-label="Dia do vencimento inicial"
+                            className="w-[45%] bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-1.5 py-1 transition-all outline-none font-bold text-xs shadow-sm cursor-pointer"
+                          >
+                            {dayOptions.map(day => (
+                              <option key={day} value={day}>
+                                Dia {String(day).padStart(2, '0')}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={selectedYearMonth}
+                            onChange={(e) => {
+                              const newYM = e.target.value;
+                              const activeDay = dayOptions.includes(selectedDay) ? selectedDay : configuredDueDays[0];
+                              setValue('vencimentoInicial', buildDateStr(newYM, activeDay), { shouldValidate: true });
+                            }}
+                            aria-label="Mês do vencimento inicial"
+                            className="w-[55%] bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-1.5 py-1 transition-all outline-none font-bold text-xs shadow-sm cursor-pointer uppercase"
+                          >
+                            {monthOptions.map(m => (
+                              <option key={m.value} value={m.value}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <input
+                          {...register('vencimentoInicial')}
+                          type="date"
+                          className="w-full bg-white border-2 border-transparent focus:border-emerald-500 rounded-xl px-2.5 py-1 transition-all outline-none font-bold text-xs shadow-sm"
+                        />
+                      )}
                     </div>
 
                     {/* Data da Compra */}

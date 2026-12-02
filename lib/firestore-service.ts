@@ -99,11 +99,14 @@ export const FirestoreService = {
       return null;
     }
   },
-  setAdmin: async (admin: Administrador) => {
+  setAdmin: async (admin: Partial<Administrador>) => {
     try {
       const uid = auth.currentUser?.uid;
       if (!uid) return;
-      await setDoc(doc(db, 'users', uid), { ...admin, userId: uid });
+      const payload = Object.fromEntries(
+        Object.entries({ ...admin, userId: uid }).filter(([, v]) => v !== undefined)
+      );
+      await setDoc(doc(db, 'users', uid), payload, { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'users');
     }

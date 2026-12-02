@@ -47,7 +47,7 @@ interface FinanceContextType {
   updateLancamento: (id: string, data: Omit<Lancamento, 'id'>, firstVencimento: string) => Promise<void>;
   updateParcelaSituacao: (id: string, situacao: Parcela['situacao']) => Promise<void>;
   deleteLancamento: (id: string) => Promise<void>;
-  updateAdmin: (data: Administrador) => Promise<void>;
+  updateAdmin: (data: Partial<Administrador>) => Promise<void>;
   addEvento: (data: Omit<Evento, 'id'>) => Promise<void>;
   updateEvento: (id: string, data: Partial<Evento>) => Promise<void>;
   deleteEvento: (id: string) => Promise<void>;
@@ -269,9 +269,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     updateLancamento: FirestoreService.updateLancamento,
     updateParcelaSituacao: FirestoreService.updateParcelaSituacao,
     deleteLancamento: FirestoreService.deleteLancamento,
-    updateAdmin: async (data: Administrador) => {
-      await FirestoreService.setAdmin(data);
-      setAdmin(data);
+    updateAdmin: async (data: Partial<Administrador>) => {
+      const merged: Administrador = {
+        ...(admin || {
+          nome: user?.displayName || '',
+          email: user?.email || '',
+        }),
+        ...data,
+      };
+      await FirestoreService.setAdmin(merged);
+      setAdmin(merged);
     },
     addEvento: FirestoreService.addEvento,
     updateEvento: FirestoreService.updateEvento,

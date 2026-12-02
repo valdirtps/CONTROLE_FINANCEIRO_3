@@ -13,7 +13,10 @@ import {
   AlertCircle,
   KeyRound,
   CheckCircle2,
-  Lock
+  Lock,
+  CalendarDays,
+  Plus,
+  X
 } from 'lucide-react';
 import { usePinSecurity } from '@/context/PinSecurityContext';
 import { useForm } from 'react-hook-form';
@@ -45,6 +48,13 @@ export default function AdminPage() {
   const [pinInput, setPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [isSavingPin, setIsSavingPin] = useState(false);
+  const [newDueDay, setNewDueDay] = useState('');
+  const [isSavingDueDays, setIsSavingDueDays] = useState(false);
+
+  const configuredDueDays = React.useMemo(() => {
+    const raw = admin?.diasVencimento || [];
+    return Array.from(new Set(raw.filter(d => Number.isInteger(d) && d >= 1 && d <= 31))).sort((a, b) => a - b);
+  }, [admin?.diasVencimento]);
   
   const {
     register,
@@ -90,6 +100,44 @@ export default function AdminPage() {
     }
   };
 
+  const handleAddDueDay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(newDueDay.trim(), 10);
+    if (isNaN(parsed) || parsed < 1 || parsed > 31) {
+      toast.error('Informe um dia válido entre 1 e 31.');
+      return;
+    }
+    if (configuredDueDays.includes(parsed)) {
+      toast.info(`O dia ${String(parsed).padStart(2, '0')} já está cadastrado.`);
+      setNewDueDay('');
+      return;
+    }
+    setIsSavingDueDays(true);
+    try {
+      const nextDays = [...configuredDueDays, parsed].sort((a, b) => a - b);
+      await updateAdmin({ diasVencimento: nextDays });
+      setNewDueDay('');
+      toast.success(`Dia ${String(parsed).padStart(2, '0')} adicionado aos vencimentos!`);
+    } catch {
+      toast.error('Erro ao salvar dia de vencimento.');
+    } finally {
+      setIsSavingDueDays(false);
+    }
+  };
+
+  const handleRemoveDueDay = async (dayToRemove: number) => {
+    setIsSavingDueDays(true);
+    try {
+      const nextDays = configuredDueDays.filter(d => d !== dayToRemove);
+      await updateAdmin({ diasVencimento: nextDays });
+      toast.success(`Dia ${String(dayToRemove).padStart(2, '0')} removido.`);
+    } catch {
+      toast.error('Erro ao remover dia de vencimento.');
+    } finally {
+      setIsSavingDueDays(false);
+    }
+  };
+
   if (loading) return null;
 
   return (
@@ -98,9 +146,80 @@ export default function AdminPage() {
         <div className="mb-10">
           <h1 className="text-3xl font-black text-slate-900 tracking-tighter flex items-center gap-3">
             <ShieldCheck className="text-emerald-500" size={32} />
-            Perfil do Administrador
+            Configurações
           </h1>
-          <p className="text-slate-500 font-medium">Configure suas informações pessoais</p>
+          <p className="text-slate-500 font-medium">Configure dias de vencimento, segurança por PIN e perfil</p>
+        </div>
+
+        {/* Card de Dias de Vencimento Inicial no Mês */}
+        <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-xl shadow-slate-200/50 space-y-6 mb-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
+                <CalendarDays size={26} />
+              </div>
+              <div>
+                <h3 className="text-xl font-black text-slate-900 tracking-tight">
+                  Dias de Vencimento Inicial no Mês
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  Defina os dias do mês permitidos ao selecionar o vencimento inicial em Lançamentos (ex: 5 e 20).
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleAddDueDay} className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={31}
+              value={newDueDay}
+              onChange={(e) => setNewDueDay(e.target.value)}
+              placeholder="Digite o dia (1 a 31), ex: 5"
+              className="flex-1 bg-[#ebf0f5] border-2 border-transparent focus:border-emerald-500 focus:bg-white rounded-xl px-4 py-3 transition-all outline-none font-bold text-sm"
+            />
+            <button
+              type="submit"
+              disabled={isSavingDueDays || !newDueDay.trim()}
+              className="bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-200 disabled:text-slate-400 text-slate-950 font-black py-3 px-6 rounded-xl text-xs tracking-wider uppercase transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Plus size={16} />
+              Adicionar Dia
+            </button>
+          </form>
+
+          {configuredDueDays.length > 0 ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2.5">
+                {configuredDueDays.map(day => (
+                  <div
+                    key={day}
+                    className="inline-flex items-center gap-2 pl-4 pr-2 py-2 bg-[#ebf0f5] border border-slate-200 rounded-xl text-xs font-black text-slate-800"
+                  >
+                    <span>Dia {String(day).padStart(2, '0')}</span>
+                    <button
+                      type="button"
+                      disabled={isSavingDueDays}
+                      onClick={() => handleRemoveDueDay(day)}
+                      className="w-6 h-6 rounded-lg bg-white hover:bg-rose-500 hover:text-white text-slate-400 flex items-center justify-center transition-colors disabled:opacity-50"
+                      title={`Remover dia ${String(day).padStart(2, '0')}`}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500 font-medium">
+                Na criação de lançamentos, somente estes dias estarão disponíveis para o vencimento inicial.
+              </p>
+            </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-[#ebf0f5] border border-dashed border-slate-300 text-xs text-slate-500 font-medium">
+              Nenhum dia específico cadastrado. Enquanto estiver vazio, o campo Venc. Inicial em Lançamentos permitirá qualquer dia do calendário.
+            </div>
+          )}
         </div>
 
         {/* Card de Segurança por PIN de Acesso */}

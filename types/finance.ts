@@ -3,8 +3,14 @@ export interface Administrador {
   userId?: string;
   nome: string;
   email: string;
+  cpf?: string;
+  telefone?: string;
+  endereco?: string;
+  cidade?: string;
+  estado?: string;
   pix?: string;
   contato?: string;
+  diasVencimento?: number[];
 }
 
 export interface Devedor {

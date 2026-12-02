@@ -11,7 +11,11 @@
         "telefone": { "type": "string" },
         "endereco": { "type": "string" },
         "cidade": { "type": "string" },
-        "estado": { "type": "string" }
+        "estado": { "type": "string" },
+        "diasVencimento": {
+          "type": "array",
+          "description": "Dias do mês configurados para seleção de vencimento inicial em lançamentos"
+        }
       },
       "required": ["nome", "email"]
     },
